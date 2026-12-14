@@ -1,61 +1,55 @@
-============================================================
-FACE TRACKING ROBOT - SETUP & INSTALLATION GUIDE
-============================================================
+# Face Tracking Robot
 
-This project consists of a Python script running in PyCharm (handling computer vision and face detection via OpenCV) and an Arduino sketch (controlling pan/tilt servos and status LEDs using PID control).
+This project uses OpenCV on a Windows PC to detect and track one face, then sends pan/tilt commands to an Arduino over USB serial. The Arduino drives two servos and the status LEDs.
 
----
+## Software versions
 
-### 1. PYTHON REQUIREMENTS (PyCharm)
+- `Software/Version_2/` is the current version. It includes smoothed single-face tracking, three-second no-face homing to `(90, 35)`, CSV tracking logs, and a standalone servo diagnostic sketch.
+- `Software/Version_1/` contains the pre-v2 tracker snapshot.
+- `Software/Old_Version/` contains the original project sketches.
+- `Software/Python/` and `Software/Arduino/` are retained legacy paths.
 
-The Python script requires a few external packages to work with your camera and communicate via serial.
+See [`Software/README.md`](Software/README.md) for the folder map and [`Software/Version_2/README.md`](Software/Version_2/README.md) for v2 setup and troubleshooting.
 
-Required Libraries:
-- "opencv-python" (For camera streaming and face detection)
-- "pyserial" (For sending tracking data to the Arduino)
-- "numpy" (For mathematical and array operations)
+## Run Version 2
 
-How to Install in PyCharm:
-1. Open your project in PyCharm.
-2. Go to 'File' > 'Settings' (or 'Preferences' on macOS) > Project: "FACE_TRACKING_ROBOT" > 'Python Interpreter'.
-3. Click the '+'(Install) button in the top-left or middle area.
-4. Search for "opencv-python", select it, and click 'Install Package'.
-5. Do the same for "pyserial" and "numpy".
-6. Alternatively, you can open the PyCharm **Terminal** at the bottom and run:
-   "pip install opencv-python pyserial numpy"
+1. Install Python 3 and connect the Arduino and camera.
+2. Close Arduino Serial Monitor/Plotter and other serial-port applications. The tracker requires exclusive access to the Arduino port.
+3. Edit `CAMERA_INDEX` and `COM_PORT` near the top of `Software/Version_2/Python/face_tracking.py` to match your setup.
+4. From the repository root, install Python packages:
 
----
+   ```powershell
+   .\.venv\Scripts\python.exe -m pip install -r .\Software\Version_2\Python\requirements.txt
+   ```
 
-### 2. ARDUINO REQUIREMENTS (Arduino IDE)
+   Or create/activate a virtual environment and run `python -m pip install -r Software/Version_2/Python/requirements.txt`.
 
-The microcontroller code controls the hardware and expects specific libraries installed in your Arduino environment.
+5. Upload `Software/Version_2/Arduino/Face_Tracking_v2/Face_Tracking_v2.ino` to the Arduino using Arduino IDE.
+6. Start the tracker from the repository root:
 
-Required Libraries:
-- "Servo" (Built-in standard Arduino library for controlling servo motors)
+   ```powershell
+   .\.venv\Scripts\python.exe .\Software\Version_2\Python\face_tracking.py
+   ```
 
-How to Add/Check in Arduino IDE:
-1. Open the Arduino IDE.
-2. Go to 'Sketch' > 'Include Library' > 'Manage Libraries...'
-3. Search for "Servo" and ensure it is installed (it usually comes pre-installed with the Arduino IDE).
-4. Open the Arduino code folder included in this project, upload the sketch to your board, and ensure the correct COM port and baud rate ("115200") match your settings.
+7. Press `q` in the camera preview to stop.
 
----
+The camera preview selects one target face, smooths its position, and sends its center error to the Arduino. When no face is detected for three seconds, the servos return smoothly to `(90, 35)`. If the Arduino cannot be opened, tracking stops with an error instead of running without servo control.
 
-### 3. CONFIGURATION & RUNNING
+## Logs and servo diagnostics
 
-1. Connections: Plug your Arduino into your computer and check the COM port (e.g., "COM6" as specified in the Python settings, or update it in "Face_Tracking.py" to match yours).
-2. Hardware: Make sure your camera index, servo pins, and RGB LED pins match your physical wiring.
-3. Execution: Run "Face_Tracking.py" from PyCharm while your Arduino is powered and connected. 
-4. Quit: Press "q" inside the camera viewport window to stop the program safely.
+Each v2 run writes a CSV log to `Software/Version_2/logs/`. It records detections, raw and smoothed target positions, errors, detection/loop timing, FPS, face-loss duration, homing state, and serial write status. Use the log to diagnose jitter or missed detections.
 
+If the servos do not move, close the Python app and upload `Software/Version_2/Arduino/Servo_Diagnostic/Servo_Diagnostic.ino`. It moves each servo a small amount around its home position. Check signal pins 5 and 6, external servo power, and common ground if a servo does not respond.
 
-============================================================
-AUTHOR / CREDITS
-============================================================
-Project Developed by: SHIJIL SHIJO
-Team members: Karthik N Nair, Irfan S, Saheel Siraj, Shijil Shijo
-College: KMEA Engineering College, Ernakulam
-University: KTU (APJ Abdul Kalam Technological University)
-Degree: B.Tech in Robotics and Automation Engineering
+## Hardware and dependencies
 
-Feel free to reach out or use this project for your own robotics and automation learning!
+- Arduino with the standard `Servo` library.
+- Camera accessible to OpenCV. Defaults: camera index `1`, capture resolution `640x480`.
+- Arduino serial connection at `115200` baud. Defaults: `COM3`, servo pins `5` and `6`, RGB LED pins `9`, `11`, and `10`.
+- Python dependencies are listed in `Software/Version_2/Python/requirements.txt` (`opencv-python`, `numpy`, and `pyserial`).
+
+The camera orientation and mirror defaults are configurable in the Python script. Servo travel limits and gains are defined near the top of the Arduino sketch and may require adjustment for the physical mechanism.
+
+## Credits
+
+Project developed by SHIJIL SHIJO with Karthik N Nair, Irfan S, Saheel Siraj, and Shijil Shijo, KMEA Engineering College, Ernakulam (KTU, Robotics and Automation Engineering).
