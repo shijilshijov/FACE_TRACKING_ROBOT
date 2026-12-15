@@ -1,7 +1,24 @@
-# Software versions
+# Final Face Tracking Software
 
-- `Old_Version/` contains the original Python and Arduino files from the repository's initial project version.
-- `Version_1/` contains a snapshot of the pre-v2 Python and Arduino tracker that was in `Software/Python` and `Software/Arduino`.
-- `Version_2/` is the current tracker, including Python logging, the matching Arduino sketch, and the standalone servo diagnostic.
+The final software lives directly in this folder:
 
-The original `Software/Python` and `Software/Arduino` paths are retained for compatibility. Version 2 writes its run logs to `Version_2/logs/`.
+- `Python/face_tracking.py` — YuNet-based single-face detection and smooth servo tracking.
+- `Arduino/Face_Tracking.ino` — servo control, hold behavior, and smooth three-second-loss homing to `(90, 35)`.
+- `models/face_detection_yunet_2023mar.onnx` — YuNet model from [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet).
+- `logs/` — per-run tracking CSV output.
+
+## Setup and run
+
+From the repository root, install dependencies:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r .\Software\Python\requirements.txt
+```
+
+Set `CAMERA_INDEX` and `COM_PORT` in `Python/face_tracking.py`. Upload `Arduino/Face_Tracking.ino` with Arduino IDE, close Serial Monitor/Plotter, then run:
+
+```powershell
+.\.venv\Scripts\python.exe .\Software\Python\face_tracking.py
+```
+
+Autofocus is enabled by default. Press `q` in the preview to exit.

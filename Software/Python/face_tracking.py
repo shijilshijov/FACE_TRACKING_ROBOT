@@ -24,23 +24,26 @@ CAMERA_HEIGHT = 480
 PROCESS_WIDTH = 400
 ROTATE_CLOCKWISE = True
 MIRROR_IMAGE = True
+AUTOFOCUS_ENABLED = True
+YUNET_SCORE_THRESHOLD = 0.55
+YUNET_NMS_THRESHOLD = 0.30
 
 # Tracking behavior
 SMOOTHING_TIME_SECONDS = 0.12
 DEAD_ZONE_PIXELS = 24
 NO_FACE_HOME_SECONDS = 3.0
 SERIAL_SEND_INTERVAL = 0.025
-MAX_TARGET_JUMP_RATIO = 0.30
 TARGET_REACQUIRE_SECONDS = 0.50
 
 WINDOW_NAME = "Face Tracking Robot v2"
 LOG_INTERVAL_SECONDS = 1.0
 LOG_DIRECTORY = Path(__file__).resolve().parents[1] / "logs"
+YUNET_MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "face_detection_yunet_2023mar.onnx"
 LOG_FIELDS = (
     "timestamp", "frame", "state", "detections", "target_x", "target_y",
     "target_width", "target_height", "raw_center_x", "raw_center_y",
     "smooth_center_x", "smooth_center_y", "error_x", "error_y",
-    "detection_ms", "loop_ms", "fps", "face_loss_seconds", "home_sent",
+    "confidence", "detection_ms", "loop_ms", "fps", "face_loss_seconds", "home_sent",
     "serial_write_ok",
 )
 
@@ -77,18 +80,16 @@ def choose_target(faces, previous_center, frame_diagonal):
     if previous_center is None:
         return max(faces, key=lambda box: box[2] * box[3])
 
-    max_jump = frame_diagonal * MAX_TARGET_JUMP_RATIO
     nearby = []
     for box in faces:
         cx = float(box[0] + box[2] / 2)
         cy = float(box[1] + box[3] / 2)
         distance = ((cx - previous_center[0]) ** 2 + (cy - previous_center[1]) ** 2) ** 0.5
-        if distance <= max_jump:
-            area = float(box[2] * box[3])
-            nearby.append((distance / max(frame_diagonal, 1.0) - 0.025 * area / (frame_diagonal**2), box))
-    if nearby:
-        return min(nearby, key=lambda item: item[0])[1]
-    return None
+        # Always retain the nearest candidate. A hard distance cutoff made
+        # real detections disappear when the pan/tilt camera moved quickly.
+        area = float(box[2] * box[3])
+        nearby.append((distance / max(frame_diagonal, 1.0) - 0.015 * area / (frame_diagonal**2), box))
+    return min(nearby, key=lambda item: item[0])[1]
 
 
 def main() -> None:
@@ -107,13 +108,36 @@ def main() -> None:
     camera.set(cv2.CAP_PROP_FRAME_HEIGHT, CAMERA_HEIGHT)
     camera.set(cv2.CAP_PROP_FPS, 30)
     camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    camera.set(cv2.CAP_PROP_AUTOFOCUS, 0)
+    autofocus_set = camera.set(cv2.CAP_PROP_AUTOFOCUS, int(AUTOFOCUS_ENABLED))
+    autofocus_value = camera.get(cv2.CAP_PROP_AUTOFOCUS)
+    if AUTOFOCUS_ENABLED and (not autofocus_set or autofocus_value == 0):
+        print("Warning: OpenCV could not confirm autofocus. Check the camera driver or manufacturer camera app.")
+    elif AUTOFOCUS_ENABLED:
+        print("Autofocus enabled")
 
-    cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    if cascade.empty():
+    # Give the lens a moment to adjust after enabling autofocus.
+    focus_warmup_end = time.monotonic() + 1.0
+    while time.monotonic() < focus_warmup_end:
+        camera.read()
+
+    if not YUNET_MODEL_PATH.is_file() or YUNET_MODEL_PATH.stat().st_size < 1024:
         camera.release()
         arduino.close()
-        raise RuntimeError("OpenCV could not load its frontal face cascade")
+        raise RuntimeError(
+            f"YuNet model is missing or incomplete: {YUNET_MODEL_PATH}. "
+            "Download face_detection_yunet_2023mar.onnx from the OpenCV Zoo model page."
+        )
+
+    detector = cv2.FaceDetectorYN.create(
+        str(YUNET_MODEL_PATH),
+        "",
+        (PROCESS_WIDTH, int(CAMERA_HEIGHT * PROCESS_WIDTH / CAMERA_WIDTH)),
+        YUNET_SCORE_THRESHOLD,
+        YUNET_NMS_THRESHOLD,
+        5000,
+        cv2.dnn.DNN_BACKEND_OPENCV,
+        cv2.dnn.DNN_TARGET_CPU,
+    )
 
     previous_center = None
     smooth_center = None
@@ -152,20 +176,23 @@ def main() -> None:
             height, width = frame.shape[:2]
             center_x, center_y = width // 2, height // 2
             small = cv2.resize(frame, (PROCESS_WIDTH, max(1, round(height * PROCESS_WIDTH / width))), interpolation=cv2.INTER_AREA)
-            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-            cv2.equalizeHist(gray, gray)
+            detector.setInputSize((small.shape[1], small.shape[0]))
             detection_started = time.monotonic()
-            small_faces = cascade.detectMultiScale(
-                gray, scaleFactor=1.10, minNeighbors=6, minSize=(36, 36),
-                flags=cv2.CASCADE_SCALE_IMAGE,
-            )
+            _, small_faces = detector.detect(small)
             detection_ms = (time.monotonic() - detection_started) * 1000.0
             inv_scale_x = width / small.shape[1]
             inv_scale_y = height / small.shape[0]
-            faces = [
-                (round(x * inv_scale_x), round(y * inv_scale_y), round(w * inv_scale_x), round(h * inv_scale_y))
-                for x, y, w, h in small_faces
-            ]
+            detections = []
+            if small_faces is not None:
+                detections = [
+                    (
+                        (round(face[0] * inv_scale_x), round(face[1] * inv_scale_y),
+                         round(face[2] * inv_scale_x), round(face[3] * inv_scale_y)),
+                        float(face[14]),
+                    )
+                    for face in small_faces
+                ]
+            faces = [box for box, _score in detections]
 
             now = time.monotonic()
             diagonal = (width * width + height * height) ** 0.5
@@ -181,6 +208,7 @@ def main() -> None:
                 "raw_center_x": "", "raw_center_y": "",
                 "smooth_center_x": "", "smooth_center_y": "",
                 "error_x": "", "error_y": "",
+                "confidence": "",
                 "detection_ms": round(detection_ms, 2),
                 "fps": round(fps, 2),
                 "face_loss_seconds": 0.0,
@@ -189,6 +217,7 @@ def main() -> None:
             }
             if target is not None:
                 x, y, box_w, box_h = target
+                confidence = next((score for box, score in detections if box == target), 0.0)
                 measured = (x + box_w / 2.0, y + box_h / 2.0)
                 dt = max(0.001, now - last_face_seen) if last_face_seen is not None else 1 / 30
                 alpha = dt / (SMOOTHING_TIME_SECONDS + dt)
@@ -224,6 +253,7 @@ def main() -> None:
                     "raw_center_x": round(measured[0], 2), "raw_center_y": round(measured[1], 2),
                     "smooth_center_x": round(smooth_center[0], 2), "smooth_center_y": round(smooth_center[1], 2),
                     "error_x": error_x, "error_y": error_y,
+                    "confidence": round(confidence, 4),
                     "home_sent": False,
                 })
             else:
