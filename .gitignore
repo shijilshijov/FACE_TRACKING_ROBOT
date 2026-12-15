@@ -1,0 +1,16 @@
+# Python virtual environments and bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# IDE and editor settings
+.idea/
+.vscode/
+
+# Runtime tracking logs
+Software/logs/*.csv
+
+# Windows metadata
+Thumbs.db
+desktop.ini
